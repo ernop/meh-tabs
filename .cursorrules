@@ -29,7 +29,7 @@ Two related Firefox MV2 extensions in the same repo:
 - When doing substantial changes, report what you changed and any drift
   between docs and code.
 - Session commands **pstatus** / **ppush** / **pdeploy**:
-  [agents.md](agents.md) and [.cursor/rules/session-commands.mdc](.cursor/rules/session-commands.mdc).
+  [AGENTS.md](AGENTS.md) and [.cursor/rules/session-commands.mdc](.cursor/rules/session-commands.mdc).
   `pdeploy` here is Custom New Tab → unlisted AMO only. If that is not
   written or does not match the request, stop and ask.
 
