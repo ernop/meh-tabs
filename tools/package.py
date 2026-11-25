@@ -12,6 +12,7 @@ PACKAGE_FILES = [
     "manifest.json",
     "newtab.html",
     "newtab.js",
+    "gpu-usage.js",
     "background.js",
     "todo.js",
     "styles.css",

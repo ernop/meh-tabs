@@ -20,6 +20,7 @@ Opens instead of Firefox’s default new tab. Layout, top to bottom:
 - **Local Services** — live list from Caddy (`http://home.localhost/projects.json`), not from the new-tab config. Each button is the project's icon (if `http://home.localhost/icons/<name>.svg` exists) followed by its label — no hostname, port, or path (decided 2026-10-20: the link target is not useful on the button). Icon format: mybrowser `docs/icon-system.md`. If Caddy is down, the section says it is unreachable.
 - **Google search** — a normal GET form to `google.com/search`.
 - **Link categories** — the rest of the config, sorted by `order`.
+- **RTX 3090 Usage** — optional local card fetched from `http://home.localhost/api/gpu-usage` (`7d` / `14d` / `30d` per-day 24-hour GPU timeline grouped by project/goal, live VRAM and active holder status, interactive project filter legend, hover readout, and clickable day session breakdowns). Omitted automatically when `home.localhost` returns 404 or is unreachable.
 - **GitHub Activity** — contribution counts for a watched username list.
 - **Entertainment Domain List** — domains Sort splits into a separate minimized window. AI chats, X and Google Docs have their own code-defined windows.
 - **Todo list** — active / archived tabs, drag-and-drop, export/import. Stored in `localStorage`, not in the Caddy config.
