@@ -599,4 +599,41 @@ if (browserAPI.browserAction && browserAPI.browserAction.onClicked) {
   console.log('Toolbar button handler registered');
 }
 
+// Permanent Facebook Reels URL block: redirects top-level Reels loads before
+// they fetch, cancels Reels iframes, and catches Facebook SPA pushState routes.
+const FB_REELS_URL_FILTERS = [
+  '*://facebook.com/*',
+  '*://*.facebook.com/*',
+];
+
+function handleFacebookBeforeRequest(details) {
+  if (!FbReelsCommon.isFacebookReelsUrl(details.url)) return {};
+  if (details.type === 'main_frame') {
+    return { redirectUrl: FbReelsCommon.getFacebookHomeRedirectUrl(details.url) };
+  }
+  return { cancel: true };
+}
+
+if (browserAPI.webRequest && browserAPI.webRequest.onBeforeRequest) {
+  browserAPI.webRequest.onBeforeRequest.addListener(
+    handleFacebookBeforeRequest,
+    { urls: FB_REELS_URL_FILTERS, types: ['main_frame', 'sub_frame'] },
+    ['blocking']
+  );
+}
+
+if (browserAPI.tabs && browserAPI.tabs.onUpdated) {
+  browserAPI.tabs.onUpdated.addListener(
+    (tabId, changeInfo) => {
+      if (!changeInfo.url) return;
+      if (!FbReelsCommon.isFacebookReelsUrl(changeInfo.url)) return;
+      const redirectUrl = FbReelsCommon.getFacebookHomeRedirectUrl(changeInfo.url);
+      browserAPI.tabs.update(tabId, { url: redirectUrl }).catch((error) => {
+        console.error('Failed to redirect Facebook Reels tab:', error);
+      });
+    },
+    { properties: ['url'], urls: FB_REELS_URL_FILTERS }
+  );
+}
+
 console.log('Background script fully loaded and ready!');

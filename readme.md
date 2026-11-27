@@ -128,9 +128,16 @@ Todos are independent of the Caddy config: `localStorage` key `todos`, with last
 
 Stopwatch is start / pause-resume / stop, shown as `Xm XXs`. It does not persist across tabs.
 
+### Facebook Reels blocker
+
+Permanently blocks Facebook Reels on consumer Facebook web hosts (`facebook.com`, `www.`, `m.`, `mbasic.`, `web.`, `touch.`, and locale subdomains like `en-gb.facebook.com`; excludes `developers.`, `business.`, `l.`, `lm.`):
+
+- **URL blocking (`background.js`, `fb-reels-common.js`):** `webRequest.onBeforeRequest` redirects top-level visits to `/reel/*`, `/reels/*`, `/<page>/reels`, `/groups/<id>/reels`, `/share/r/*`, and `?sk=reels_tab` / `?tab=reels` back to the host root before fetch, and cancels Reels iframes (including `/plugins/video.php?href=.../reel/...`). `tabs.onUpdated` catches Facebook SPA `history.pushState` transitions into Reels routes and redirects back to home.
+- **In-page hiding (`fb-reels-blocker.css`, `fb-reels-blocker.js`):** injected at `document_start`. Collapses inline Reels shelves and Reels feed posts to zero height (avoiding `display: none` glitches in Facebook's virtualized feed), hides Reels nav links and Reels tabs (leaving Stories, Watch videos, Messenger chats, and parent posts with Reels comments visible), blocks capture-phase clicks/middle-clicks on Reels links, and mutes/pauses any media inside hidden Reels containers.
+
 ### Permissions (Custom New Tab)
 
-`storage`, `tabs`, `alarms`, `http://home.localhost/*`, `https://github-contributions-api.jogruber.de/*`. Data-collection permission in the manifest is `["none"]`.
+`storage`, `tabs`, `alarms`, `webRequest`, `webRequestBlocking`, `http://home.localhost/*`, `https://github-contributions-api.jogruber.de/*`, `*://*.facebook.com/*`. Data-collection permission in the manifest is `["none"]`.
 
 ---
 
@@ -187,7 +194,10 @@ meh-tabs/
 ├── manifest.json             Custom New Tab
 ├── newtab.html / newtab.js   Page + ConfigManager, clock, GitHub card, tab buttons
 ├── todo.js                   Todos (localStorage + SortableJS)
-├── background.js             Tab sort (incl. pinned) / GitHub fetch
+├── background.js             Tab sort (incl. pinned), GitHub fetch, FB Reels URL blocker
+├── fb-reels-common.js        Shared Facebook Reels URL and label matchers
+├── fb-reels-blocker.js       Facebook Reels content script (DOM hiding, click & SPA guard)
+├── fb-reels-blocker.css      Facebook Reels first-paint and collapse styles
 ├── styles.css
 ├── bootstrap.min.css         Bootstrap 5 (local — AMO forbids remote scripts)
 ├── bootstrap.bundle.min.js
@@ -198,6 +208,7 @@ meh-tabs/
 ├── build-and-sign.ps1
 ├── tools/                    Packaging
 ├── tests/sort-tabs/          Headless Firefox test of Sort
+├── tests/fb-reels/           Unit + headless Firefox tests for Facebook Reels blocker
 ├── docs/page-date-overlay.md
 ├── page-date-overlay/        Second extension
 └── chrome-extension/         Placeholder only — not a working Chrome port
@@ -205,10 +216,12 @@ meh-tabs/
 
 Reload a temporary add-on from `about:debugging` after edits. Keep CSP-safe: no inline event handlers, no remote scripts, prefer `createElement` / `textContent` over `innerHTML`.
 
-Test Sort after changing it:
+Test Sort and Facebook Reels blocking after changing them:
 
 ```
 python3 tests/sort-tabs/run.py
+node --test tests/fb-reels/unit.test.js
+python3 tests/fb-reels/run.py
 ```
 
 It runs the real extension plus a test script in a throwaway headless Firefox, lays out tabs across windows (Gmail accounts, Calendar views, Docs, chats, duplicates, idle and in-use new tab pages, a Gmail compose popout), clicks Sort on a new tab page, sorts again the way the toolbar button does, and checks every window against the rules above. The test profile's proxy is a closed local port and its web tabs are never loaded, so nothing leaves the machine. `FIREFOX` picks the Firefox binary; `WEB_EXT` the web-ext command (default `npx --yes web-ext`).

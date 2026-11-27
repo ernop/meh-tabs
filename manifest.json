@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Custom New Tab",
-  "version": "1.0.29",
-  "description": "Replaces the new tab page with a custom page featuring quick links, todo list, and tab management",
+  "version": "1.0.30",
+  "description": "Replaces the new tab page with a custom page featuring quick links, todo list, tab management, and Facebook Reels blocking",
   "icons": {
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
@@ -25,13 +25,32 @@
     "storage",
     "tabs",
     "alarms",
+    "webRequest",
+    "webRequestBlocking",
     "http://home.localhost/*",
-    "https://github-contributions-api.jogruber.de/*"
+    "https://github-contributions-api.jogruber.de/*",
+    "*://*.facebook.com/*"
   ],
   "background": {
-    "scripts": ["background.js"],
+    "scripts": ["fb-reels-common.js", "background.js"],
     "persistent": false
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://facebook.com/*",
+        "*://www.facebook.com/*",
+        "*://m.facebook.com/*",
+        "*://mbasic.facebook.com/*",
+        "*://web.facebook.com/*",
+        "*://touch.facebook.com/*"
+      ],
+      "css": ["fb-reels-blocker.css"],
+      "js": ["fb-reels-common.js", "fb-reels-blocker.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
   "browser_action": {
     "default_title": "Group and sort tabs",
     "default_icon": {

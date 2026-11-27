@@ -1,0 +1,89 @@
+/* Permanent Facebook Reels blocker (injected at document_start).
+ * Feed units collapse to zero height rather than display:none so Facebook's
+ * virtualized feed scroll tracker does not jump or loop. */
+
+html[data-meh-fb-reels-redirecting="1"] body {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+
+[data-meh-fb-reels-hidden="feed"] {
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+[data-meh-fb-reels-hidden="hide"] {
+  display: none !important;
+}
+
+/* First-paint hiding before JS runs on stable semantic markers */
+[role="navigation"] a[href="/reel"],
+[role="navigation"] a[href="/reel/"],
+[role="navigation"] a[href^="/reel/"],
+[role="navigation"] a[href^="/reel?"],
+[role="navigation"] a[href="/reels"],
+[role="navigation"] a[href="/reels/"],
+[role="navigation"] a[href^="/reels/"],
+[role="navigation"] a[href^="/reels?"],
+[role="navigation"] a[href*="/reel/"],
+[role="navigation"] a[href*="/reels/"],
+[role="navigation"] a[href*="/reels?"],
+[role="navigation"] a[href*="sk=reels_tab"],
+[role="navigation"] a[aria-label="Reels"],
+[role="banner"] a[aria-label="Reels"],
+[role="tablist"] [role="tab"][aria-label="Reels"],
+a[aria-label="Reels"],
+a[aria-label$="Reels Viewer"],
+[aria-label="Open reel in Reels Viewer"],
+[data-pagelet*="Reels" i] {
+  display: none !important;
+}
+
+[role="navigation"] li:not(:has(li)):has(
+  a[href="/reel"],
+  a[href="/reel/"],
+  a[href^="/reel/"],
+  a[href^="/reel?"],
+  a[href="/reels"],
+  a[href="/reels/"],
+  a[href^="/reels/"],
+  a[href^="/reels?"],
+  a[href*="/reel/"],
+  a[href*="/reels/"],
+  a[href*="sk=reels_tab"],
+  a[aria-label="Reels"]
+) {
+  display: none !important;
+}
+
+[role="feed"] > div:has(
+  [aria-label="Reels"],
+  [aria-label="Reels tray"],
+  [aria-label="Reels and short videos"],
+  [aria-label$="Reels Viewer"],
+  [data-pagelet*="Reels" i]
+),
+[aria-posinset]:has(
+  [aria-label="Reels"],
+  [aria-label="Reels tray"],
+  [aria-label="Reels and short videos"],
+  [aria-label$="Reels Viewer"],
+  [data-pagelet*="Reels" i]
+) {
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
