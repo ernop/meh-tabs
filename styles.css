@@ -1,4 +1,17 @@
 /* Global Button Styles - Standardized */
+.greeting-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.ernie-mark {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
+}
+
 button,
 .btn {
     transition: none !important;
