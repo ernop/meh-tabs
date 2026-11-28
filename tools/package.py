@@ -22,6 +22,7 @@ PACKAGE_FILES = [
     "bootstrap.min.css",
     "bootstrap.bundle.min.js",
     "Sortable.min.js",
+    "icons/ernie.svg",
     "icons/icon-32.png",
     "icons/icon-48.png",
     "icons/icon-96.png",
