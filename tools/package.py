@@ -13,6 +13,8 @@ PACKAGE_FILES = [
     "newtab.html",
     "newtab.js",
     "gpu-usage.js",
+    "github-common.js",
+    "github-activity.js",
     "fb-reels-common.js",
     "fb-reels-blocker.js",
     "fb-reels-blocker.css",

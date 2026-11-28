@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Custom New Tab",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "description": "Replaces the new tab page with a custom page featuring quick links, todo list, tab management, and Facebook Reels blocking",
   "icons": {
     "32": "icons/icon-32.png",
@@ -29,10 +29,11 @@
     "webRequestBlocking",
     "http://home.localhost/*",
     "https://github-contributions-api.jogruber.de/*",
+    "https://api.github.com/*",
     "*://*.facebook.com/*"
   ],
   "background": {
-    "scripts": ["fb-reels-common.js", "background.js"],
+    "scripts": ["fb-reels-common.js", "github-common.js", "background.js"],
     "persistent": false
   },
   "content_scripts": [
@@ -62,6 +63,8 @@
     "styles.css",
     "todo.js",
     "gpu-usage.js",
+    "github-common.js",
+    "github-activity.js",
     "bootstrap.min.css",
     "Sortable.min.js",
     "bootstrap.bundle.min.js"

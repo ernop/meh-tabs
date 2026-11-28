@@ -447,32 +447,31 @@ async function sortTabsAlphabetically(entertainmentDomains = [], startTab = null
 }
 
 // ============================================================================
-// GITHUB CONTRIBUTION MONITOR
-// Fetches public contribution counts for a watched set of usernames from the
-// jogruber contributions API (no auth; returns the same numbers GitHub renders
-// on the profile calendar).
+// GITHUB CONTRIBUTION & ACTIVITY MONITOR
+// Fetches full multi-year daily contribution history from the jogruber API
+// (no auth; zero GitHub REST quota) plus public repos, events, and weekly-cached
+// profile metadata from api.github.com.
 //
-// WHY this lives here and not in newtab.js: the new tab page opens constantly,
-// so fetching there would hit the API once per watched user PER TAB OPEN. This
-// script is the single fetch path, driven by a chrome.alarms timer, and writes
-// results to storage.local. Every new tab only READS that cache. So API load is
-// fixed at (watched users x 24h/GH_REFRESH_HOURS) per day, independent of how
-// many tabs get opened.
+// WHY this lives here and not in github-activity.js: the new tab page opens
+// constantly, so fetching there would hammer both APIs per tab open. This
+// script is the single fetch path, driven by a browser.alarms timer, writing
+// compact results to storage.local. Every new tab only READS that cache.
 // ============================================================================
 const GH_CACHE_KEY = 'githubContrib';
 const GH_ALARM = 'github-refresh';
-const GH_REFRESH_HOURS = 6; // timer cadence; contribution totals move at most daily
-const GH_STALE_MS = GH_REFRESH_HOURS * 60 * 60 * 1000; // only refetch entries older than this
-const GH_API = 'https://github-contributions-api.jogruber.de/v4/';
+const GH_REFRESH_HOURS = 6;
+const GH_STALE_MS = GH_REFRESH_HOURS * 60 * 60 * 1000;
+const GH_PROFILE_STALE_MS = 7 * 24 * 60 * 60 * 1000; // profiles rarely change; saves REST quota
+const GH_CONTRIB_API = 'https://github-contributions-api.jogruber.de/v4/';
+const GH_REST_API = 'https://api.github.com';
+const GH_CONCURRENCY = 2;
 
-// Coalesce concurrent refreshes: opening several new tabs on a cold cache fires
-// several refresh messages at once, but they share this one in-flight promise.
+// Coalesce concurrent full refreshes so several tabs on a cold cache share one run.
 let ghRefreshInFlight = null;
 
 // Resolve the watch list from the single source of truth: the Caddy-served
 // config (home.localhost/newtab-config.json), the same file the tab reads and
-// writes. No storage copy -- the watch list rides along with the rest of the
-// config by git. If Caddy is down there's simply nothing to fetch this cycle.
+// writes. If Caddy is down there's simply nothing to fetch this cycle.
 async function ghGetWatchList() {
   try {
     const res = await fetch('http://home.localhost/newtab-config.json', { cache: 'no-store' });
@@ -484,40 +483,235 @@ async function ghGetWatchList() {
   return [];
 }
 
-async function ghFetchUser(username) {
-  // ?y=last -> trailing 365 days, which is the "recent contributions" number.
-  const res = await fetch(`${GH_API}${encodeURIComponent(username)}?y=last`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  return { lastYear: (data.total && data.total.lastYear) || 0, fetchedAt: Date.now(), ok: true };
+function ghUpdateRateLimit(headers, rateState) {
+  const rem = headers.get('x-ratelimit-remaining');
+  const lim = headers.get('x-ratelimit-limit');
+  const rst = headers.get('x-ratelimit-reset');
+  if (rem !== null && rem !== '') rateState.remaining = Number(rem);
+  if (lim !== null && lim !== '') rateState.limit = Number(lim);
+  if (rst !== null && rst !== '') rateState.resetAt = Number(rst) * 1000;
 }
 
-async function ghRefresh(force = false) {
-  if (ghRefreshInFlight) return ghRefreshInFlight;
-  ghRefreshInFlight = (async () => {
-    const watch = await ghGetWatchList();
-    const stored = (await browserAPI.storage.local.get(GH_CACHE_KEY))[GH_CACHE_KEY] || { users: {} };
-    const users = { ...stored.users };
-    const now = Date.now();
-    for (const name of watch) {
-      const prev = users[name];
-      const fresh = prev && prev.ok && (now - prev.fetchedAt) < GH_STALE_MS;
-      if (!force && fresh) continue; // skip still-fresh entries -> no needless request
+async function ghRestJson(path, rateState) {
+  if (
+    rateState.remaining !== null &&
+    rateState.remaining <= 1 &&
+    rateState.resetAt &&
+    Date.now() < rateState.resetAt
+  ) {
+    const err = new Error('GitHub API rate limit reached');
+    err.rateLimited = true;
+    throw err;
+  }
+  const res = await fetch(`${GH_REST_API}${path}`, {
+    headers: { Accept: 'application/vnd.github+json' },
+    cache: 'no-store',
+  });
+  ghUpdateRateLimit(res.headers, rateState);
+  if (res.status === 403 && rateState.remaining === 0) {
+    const err = new Error('GitHub API rate limit reached');
+    err.rateLimited = true;
+    throw err;
+  }
+  if (res.status === 404) {
+    throw new Error('User not found');
+  }
+  if (!res.ok) {
+    throw new Error(`GitHub HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+async function ghFetchUser(username, prev, rateState, now) {
+  const enc = encodeURIComponent(username);
+  const base = (prev && typeof prev === 'object') ? prev : {};
+  const entry = {
+    schemaVersion: GithubCommon.GH_SCHEMA_VERSION,
+    fetchedAt: now,
+    ok: false,
+    contribOk: false,
+    contribError: null,
+    apiOk: false,
+    apiError: null,
+    apiRateLimited: false,
+    lastYear: typeof base.lastYear === 'number' ? base.lastYear : 0,
+    allTime: typeof base.allTime === 'number' ? base.allTime : 0,
+    startDate: base.startDate || null,
+    endDate: base.endDate || null,
+    dailyCounts: Array.isArray(base.dailyCounts) ? base.dailyCounts : [],
+    yearlyTotals: base.yearlyTotals || {},
+    profile: base.profile || null,
+    profileFetchedAt: base.profileFetchedAt || 0,
+    repoStats: base.repoStats || null,
+    repos: Array.isArray(base.repos) ? base.repos : [],
+    events: Array.isArray(base.events) ? base.events : [],
+  };
+
+  // 1. All-years daily contributions from jogruber (does not consume GitHub REST quota).
+  try {
+    const res = await fetch(`${GH_CONTRIB_API}${enc}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Contributions HTTP ${res.status}`);
+    const raw = await res.json();
+    const win = GithubCommon.extractContribWindow(raw, new Date(now));
+    entry.startDate = win.startDate;
+    entry.endDate = win.endDate;
+    entry.dailyCounts = win.dailyCounts;
+    entry.lastYear = win.lastYear;
+    entry.allTime = win.allTime;
+    entry.yearlyTotals = win.yearlyTotals;
+    entry.contribOk = true;
+  } catch (err) {
+    entry.contribError = String(err.message || err);
+  }
+
+  // 2. GitHub REST API: repos + recent public events (+ profile weekly).
+  try {
+    const rawRepos = await ghRestJson(`/users/${enc}/repos?sort=pushed&per_page=100&type=owner`, rateState);
+    const repoSummary = GithubCommon.summarizeRepos(rawRepos);
+    entry.repoStats = repoSummary.repoStats;
+    entry.repos = repoSummary.repos;
+
+    const rawEvents = await ghRestJson(`/users/${enc}/events/public?per_page=30`, rateState);
+    entry.events = GithubCommon.summarizeEvents(rawEvents, 14);
+
+    const needProfile = !entry.profile || !entry.profileFetchedAt || (now - entry.profileFetchedAt) >= GH_PROFILE_STALE_MS;
+    if (needProfile) {
       try {
-        users[name] = await ghFetchUser(name);
-      } catch (err) {
-        users[name] = { ok: false, error: String(err.message || err), fetchedAt: now };
+        const prof = await ghRestJson(`/users/${enc}`, rateState);
+        entry.profile = {
+          login: prof.login || username,
+          name: prof.name || null,
+          avatarUrl: prof.avatar_url || repoSummary.avatarUrl || null,
+          bio: prof.bio || null,
+          company: prof.company || null,
+          location: prof.location || null,
+          publicRepos: typeof prof.public_repos === 'number' ? prof.public_repos : repoSummary.repoStats.ownedCount,
+          followers: typeof prof.followers === 'number' ? prof.followers : 0,
+          createdAt: prof.created_at || null,
+        };
+        entry.profileFetchedAt = now;
+      } catch (profErr) {
+        // If we hit rate limit right on the optional weekly profile call, still keep repos+events.
+        if (!entry.profile && repoSummary.avatarUrl) {
+          entry.profile = {
+            login: username,
+            name: null,
+            avatarUrl: repoSummary.avatarUrl,
+            bio: null,
+            company: null,
+            location: null,
+            publicRepos: repoSummary.repoStats.ownedCount,
+            followers: 0,
+            createdAt: null,
+          };
+        }
+        if (profErr.rateLimited) {
+          entry.apiRateLimited = true;
+          entry.apiError = profErr.message;
+        }
       }
-      await new Promise(r => setTimeout(r, 200)); // gentle pacing between users
+    } else if (entry.profile && !entry.profile.avatarUrl && repoSummary.avatarUrl) {
+      entry.profile = { ...entry.profile, avatarUrl: repoSummary.avatarUrl };
     }
-    // Forget anyone dropped from the watch list.
-    for (const name of Object.keys(users)) {
-      if (!watch.includes(name)) delete users[name];
+
+    entry.apiOk = !entry.apiRateLimited;
+  } catch (err) {
+    entry.apiOk = false;
+    entry.apiError = String(err.message || err);
+    entry.apiRateLimited = !!err.rateLimited;
+  }
+
+  entry.ok = entry.contribOk || entry.apiOk;
+  return entry;
+}
+
+async function ghRunRefresh(force = false, targetUsername = null) {
+  const watch = await ghGetWatchList();
+  const stored = (await browserAPI.storage.local.get(GH_CACHE_KEY))[GH_CACHE_KEY] || { users: {} };
+  const users = { ...(stored.users || {}) };
+  const rateState = {
+    remaining: stored.rateLimit && typeof stored.rateLimit.remaining === 'number' ? stored.rateLimit.remaining : null,
+    limit: stored.rateLimit && typeof stored.rateLimit.limit === 'number' ? stored.rateLimit.limit : 60,
+    resetAt: stored.rateLimit && stored.rateLimit.resetAt ? stored.rateLimit.resetAt : 0,
+  };
+  if (rateState.resetAt && Date.now() >= rateState.resetAt) {
+    rateState.remaining = null;
+    rateState.resetAt = 0;
+  }
+
+  const now = Date.now();
+  const candidates = targetUsername
+    ? watch.filter(n => n.toLowerCase() === targetUsername.toLowerCase())
+    : watch;
+
+  const rateLimitedNow =
+    rateState.remaining !== null &&
+    rateState.remaining <= 1 &&
+    rateState.resetAt &&
+    now < rateState.resetAt;
+
+  const toFetch = candidates.filter(name => {
+    const prev = users[name];
+    const contribFresh = prev &&
+      prev.schemaVersion === GithubCommon.GH_SCHEMA_VERSION &&
+      prev.contribOk &&
+      (now - prev.fetchedAt) < GH_STALE_MS;
+    const fresh = contribFresh && (prev.apiOk || rateLimitedNow);
+    return force || !fresh;
+  });
+
+  // Forget anyone dropped from the watch list.
+  let droppedAny = false;
+  for (const name of Object.keys(users)) {
+    if (!watch.includes(name)) {
+      delete users[name];
+      droppedAny = true;
     }
-    const payload = { users, updatedAt: now };
+  }
+
+  if (toFetch.length === 0 && !droppedAny) {
+    return stored;
+  }
+
+  const saveSnapshot = async () => {
+    const payload = {
+      schemaVersion: GithubCommon.GH_SCHEMA_VERSION,
+      users: { ...users },
+      rateLimit: { ...rateState },
+      updatedAt: Date.now(),
+    };
     await browserAPI.storage.local.set({ [GH_CACHE_KEY]: payload });
     return payload;
-  })();
+  };
+
+  if (toFetch.length > 0) {
+    let cursor = 0;
+    const worker = async (workerIdx) => {
+      if (workerIdx > 0) await sleep(150 * workerIdx);
+      while (cursor < toFetch.length) {
+        const name = toFetch[cursor++];
+        users[name] = await ghFetchUser(name, users[name], rateState, Date.now());
+        await saveSnapshot();
+        await sleep(150);
+      }
+    };
+    const count = Math.min(GH_CONCURRENCY, toFetch.length);
+    await Promise.all(Array.from({ length: count }, (_, i) => worker(i)));
+  }
+
+  return saveSnapshot();
+}
+
+async function ghRefresh(force = false, targetUsername = null) {
+  if (targetUsername) {
+    // Single-user refresh runs after any in-flight batch so writes never clobber.
+    if (ghRefreshInFlight) {
+      try { await ghRefreshInFlight; } catch (e) { /* continue */ }
+    }
+    return ghRunRefresh(force, targetUsername);
+  }
+  if (ghRefreshInFlight) return ghRefreshInFlight;
+  ghRefreshInFlight = ghRunRefresh(force, null);
   try {
     return await ghRefreshInFlight;
   } finally {
@@ -566,7 +760,8 @@ browserAPI.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'refreshGithub') {
     // force:true bypasses the per-user staleness guard (used by the Refresh button).
-    ghRefresh(!!request.force)
+    // Optional request.username refreshes a single watched user.
+    ghRefresh(!!request.force, request.username || null)
       .then(payload => sendResponse({ success: true, data: payload }))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true;

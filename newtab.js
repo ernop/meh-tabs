@@ -70,6 +70,13 @@ async function saveRemoteConfig() {
   if (!res.ok) throw new Error('config save failed: ' + res.status);
 }
 
+// Shared config bridge for sibling page modules (github-activity.js).
+window.mehTabsConfig = {
+  ensureRemoteConfig,
+  saveRemoteConfig,
+  getRemoteConfig: () => remoteConfig,
+};
+
 // ============================================================================
 // CONFIG MANAGER - links/categories view over the shared remoteConfig
 // ============================================================================
@@ -217,7 +224,9 @@ class ConfigManager {
     if (entertainmentDomainManager) {
       remoteConfig.entertainmentDomains = entertainmentDomainManager.getEntertainmentDomains();
     }
-    remoteConfig.githubWatch = githubWatchList;
+    if (window.githubActivity) {
+      remoteConfig.githubWatch = window.githubActivity.getWatchList();
+    }
     return remoteConfig;
   }
 
@@ -255,10 +264,8 @@ class ConfigManager {
           entertainmentDomainManager.entertainmentDomains = remoteConfig.entertainmentDomains;
           entertainmentDomainManager.renderEntertainmentList();
         }
-        if (Array.isArray(data.githubWatch)) {
-          githubWatchList = remoteConfig.githubWatch;
-          await renderGithubCard(await readGithubCache());
-          requestGithubRefresh(false); // fetch any newly-imported users
+        if (Array.isArray(data.githubWatch) && window.githubActivity) {
+          await window.githubActivity.onConfigImported(remoteConfig.githubWatch);
         }
 
         if (this.onConfigChange) this.onConfigChange();
@@ -563,231 +570,7 @@ async function loadAndRenderLinks() {
   }
 }
 
-// ============================================================================
-// GITHUB CONTRIBUTION MONITOR (view + live-editable watch list)
-// This page NEVER calls the GitHub API -- the background script is the single
-// fetch path (see background.js for why). Here we render the cached counts and
-// let the user add/remove watched usernames right in the tab.
-//
-// The watch list is a slice of the Caddy-served config (remoteConfig.githubWatch),
-// so it syncs by git with everything else. The contribution COUNTS, by contrast,
-// are refetchable API data: the background script fetches them and caches them in
-// storage.local under GH_CACHE_KEY, and this page only reads that cache.
-// ============================================================================
-const GH_CACHE_KEY = 'githubContrib';
-
-// In-memory mirror of the watch list so the (synchronous) config export can
-// include it, matching how entertainmentDomainManager exposes its list.
-let githubWatchList = [];
-
-async function readGithubCache() {
-  try {
-    const result = await (window.browser || window.chrome).storage.local.get(GH_CACHE_KEY);
-    return result[GH_CACHE_KEY] || null;
-  } catch (e) {
-    return null;
-  }
-}
-
-// The watch list is a slice of the shared Caddy-served config.
-async function loadGithubWatchList() {
-  await ensureRemoteConfig();
-  githubWatchList = remoteConfig.githubWatch;
-  return githubWatchList;
-}
-
-async function saveGithubWatchList(list) {
-  githubWatchList = list;
-  remoteConfig.githubWatch = list;
-  try {
-    await saveRemoteConfig();
-  } catch (e) {
-    console.error('Failed to save github watch list:', e);
-  }
-}
-
-function requestGithubRefresh(force = false) {
-  const api = window.browser || window.chrome;
-  return new Promise(resolve => {
-    try {
-      api.runtime.sendMessage({ action: 'refreshGithub', force }, resp => resolve(resp));
-    } catch (e) {
-      resolve(null);
-    }
-  });
-}
-
-function githubTimeAgo(ts) {
-  if (!ts) return '';
-  const mins = Math.round((Date.now() - ts) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.round(hrs / 24)}d ago`;
-}
-
-// Normalize whatever the user pastes (a URL, @handle, or bare name) to a login.
-function normalizeGithubUsername(raw) {
-  let name = (raw || '').trim();
-  const urlMatch = name.match(/github\.com\/([^/?#]+)/i);
-  if (urlMatch) name = urlMatch[1];
-  name = name.replace(/^@/, '').replace(/\/+$/, '');
-  return name;
-}
-
-async function addGithubUser(raw) {
-  const name = normalizeGithubUsername(raw);
-  if (!name) return;
-  if (githubWatchList.some(n => n.toLowerCase() === name.toLowerCase())) return; // dedupe
-  await saveGithubWatchList([...githubWatchList, name]);
-  await renderGithubCard(await readGithubCache());
-  // Fetch just the new user (the background's staleness guard skips the rest).
-  const resp = await requestGithubRefresh(false);
-  await renderGithubCard(resp && resp.data ? resp.data : await readGithubCache());
-}
-
-async function removeGithubUser(name) {
-  await saveGithubWatchList(githubWatchList.filter(n => n !== name));
-  await renderGithubCard(await readGithubCache());
-}
-
-async function renderGithubCard(cache) {
-  const container = document.getElementById('github-container');
-  if (!container) return;
-  container.textContent = '';
-
-  const users = cache && cache.users ? cache.users : {};
-
-  const card = document.createElement('div');
-  card.className = 'card mb-4';
-
-  const header = document.createElement('div');
-  header.className = 'card-header d-flex justify-content-between align-items-center';
-  const h5 = document.createElement('h5');
-  h5.className = 'mb-0';
-  h5.textContent = 'GitHub Activity';
-  header.appendChild(h5);
-
-  const refreshBtn = document.createElement('button');
-  refreshBtn.className = 'btn btn-sm btn-outline-secondary';
-  refreshBtn.textContent = 'Refresh';
-  refreshBtn.addEventListener('click', async () => {
-    refreshBtn.textContent = 'Refreshing...';
-    refreshBtn.disabled = true;
-    const resp = await requestGithubRefresh(true);
-    await renderGithubCard(resp && resp.data ? resp.data : await readGithubCache());
-  });
-  header.appendChild(refreshBtn);
-  card.appendChild(header);
-
-  const body = document.createElement('div');
-  body.className = 'card-body';
-  const list = document.createElement('div');
-  list.className = 'github-list';
-
-  // Rows come from the watch list (not the cache), so a just-added user shows
-  // immediately as "loading" before the first fetch lands. Most-active first.
-  const names = [...githubWatchList].sort((a, b) => {
-    const ay = (users[a] && users[a].lastYear) || 0;
-    const by = (users[b] && users[b].lastYear) || 0;
-    return by - ay;
-  });
-
-  names.forEach(name => {
-    const info = users[name];
-    const row = document.createElement('div');
-    row.className = 'github-row';
-
-    const dot = document.createElement('span');
-    dot.className = 'svc-dot ' + (info && info.ok && info.lastYear > 0 ? 'up' : 'down');
-    row.appendChild(dot);
-
-    const link = document.createElement('a');
-    link.className = 'github-user';
-    link.href = `https://github.com/${encodeURIComponent(name)}`;
-    link.textContent = name;
-    row.appendChild(link);
-
-    const count = document.createElement('span');
-    count.className = 'github-count';
-    if (!info) {
-      count.textContent = 'loading…';
-    } else if (!info.ok) {
-      count.textContent = 'unavailable';
-      count.classList.add('github-error');
-    } else {
-      count.textContent = `${info.lastYear} in last year`;
-    }
-    row.appendChild(count);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.className = 'github-remove-btn';
-    removeBtn.textContent = '×'; // multiplication sign (x)
-    removeBtn.title = `Stop watching ${name}`;
-    removeBtn.addEventListener('click', () => removeGithubUser(name));
-    row.appendChild(removeBtn);
-
-    list.appendChild(row);
-  });
-
-  if (names.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'text-muted small mb-2';
-    empty.textContent = 'No GitHub users watched yet. Add a username below.';
-    list.appendChild(empty);
-  }
-  body.appendChild(list);
-
-  // Add-username input.
-  const addGroup = document.createElement('div');
-  addGroup.className = 'input-group input-group-sm github-add mt-2';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'form-control';
-  input.placeholder = 'Add GitHub username or profile URL…';
-  input.autocomplete = 'off';
-  const addBtn = document.createElement('button');
-  addBtn.className = 'btn btn-primary';
-  addBtn.textContent = 'Add';
-  const submit = () => {
-    const val = input.value;
-    input.value = '';
-    if (val.trim()) addGithubUser(val);
-  };
-  addBtn.addEventListener('click', submit);
-  input.addEventListener('keypress', e => { if (e.key === 'Enter') submit(); });
-  addGroup.appendChild(input);
-  addGroup.appendChild(addBtn);
-  body.appendChild(addGroup);
-
-  const note = document.createElement('div');
-  note.className = 'svc-note';
-  note.textContent = cache && cache.updatedAt ? `Updated ${githubTimeAgo(cache.updatedAt)}` : '';
-  body.appendChild(note);
-
-  card.appendChild(body);
-  container.appendChild(card);
-}
-
-async function loadAndRenderGithub() {
-  const container = document.getElementById('github-container');
-  if (!container) return;
-
-  await loadGithubWatchList();
-  const cache = await readGithubCache();
-  await renderGithubCard(cache);
-
-  // Ask the background to fill any watched users missing from the cache (cold
-  // cache, or newly seeded list), then re-render. The background coalesces
-  // concurrent requests, so opening several tabs at once yields one fetch each.
-  const cachedNames = cache && cache.users ? Object.keys(cache.users) : [];
-  const missing = githubWatchList.some(n => !cachedNames.includes(n));
-  if (missing) {
-    const resp = await requestGithubRefresh(false);
-    await renderGithubCard(resp && resp.data ? resp.data : await readGithubCache());
-  }
-}
+// GitHub Activity card lives in github-activity.js (loaded before this script).
 
 class Stopwatch {
   constructor() {
@@ -1190,7 +973,7 @@ document.addEventListener('DOMContentLoaded', () => {
   updateTime();
   setInterval(updateTime, 1000);
   loadAndRenderLinks();
-  loadAndRenderGithub();
+  if (window.githubActivity) window.githubActivity.loadAndRender();
   stopwatch = new Stopwatch();
   initializeTabSorting();
   entertainmentDomainManager = new EntertainmentDomainManager();

@@ -12,9 +12,9 @@ Firefox-extensions monorepo. Two extensions:
    tab pages are closed), and permanent Facebook Reels blocking (URL redirects
    and DOM hiding on `facebook.com`). The rules and decisions (including the
    tab-age marker that was not built) are in [readme.md](readme.md) under
-   "Tab management" and "Facebook Reels blocker"; `python3 tests/sort-tabs/run.py`,
-   `node --test tests/fb-reels/unit.test.js`, and `python3 tests/fb-reels/run.py`
-   test them.
+   "Tab management" and "Facebook Reels blocker"; `node --test tests/github/unit.test.js`,
+   `python3 tests/sort-tabs/run.py`, `node --test tests/fb-reels/unit.test.js`,
+   and `python3 tests/fb-reels/run.py` test them.
 2. **Page Date Overlay** (`page-date-overlay/`) — content-script overlay that
    shows author / publication date on every page, with user-taught type rules.
    See [docs/page-date-overlay.md](docs/page-date-overlay.md).

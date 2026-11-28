@@ -21,7 +21,7 @@ Opens instead of Firefox’s default new tab. Layout, top to bottom:
 - **Google search** — a normal GET form to `google.com/search`.
 - **Link categories** — the rest of the config, sorted by `order`.
 - **RTX 3090 Usage** — optional local card fetched from `http://home.localhost/api/gpu-usage` (`7d` / `14d` / `30d` per-day 24-hour GPU timeline grouped by project/goal, live VRAM and active holder status, interactive project filter legend, hover readout, and clickable day session breakdowns). Omitted automatically when `home.localhost` returns 404 or is unreachable.
-- **GitHub Activity** — contribution counts for a watched username list.
+- **GitHub Activity** — compact multi-view activity dashboard for watched GitHub accounts: **Overview** (sortable table with inline 36-week heatmaps / 52-week bar trends / aligned 10-year strips, self vs. group scale, `7d` / `30d` / `1y` magnitude columns, streaks, latest public repo, hover inspector, and expandable per-person drawers with full 52-week heatmap, yearly history, weekday rhythm, language bar, repos, and grouped activity feed), **Charts** (crew-wide weekly velocity, stacked multi-year trajectory, weekday rhythm matrix, consistency-vs-intensity scatter, and language mix), and **Repos** (balanced/chronological/top-starred repo radar and cross-user public activity feed).
 - **Entertainment Domain List** — domains Sort splits into a separate minimized window. AI chats, X and Google Docs have their own code-defined windows.
 - **Todo list** — active / archived tabs, drag-and-drop, export/import. Stored in `localStorage`, not in the Caddy config.
 
@@ -113,12 +113,13 @@ Decided 2026-11-02:
 
 ### GitHub Activity
 
-The new-tab page never calls GitHub. `background.js` is the only fetch path:
+The new-tab page never calls GitHub directly. `background.js` is the single fetch path:
 
 - Watch list comes from `githubWatch` in the Caddy config.
-- Counts come from `https://github-contributions-api.jogruber.de/v4/{user}?y=last` (public “last year” total, no auth).
-- Results are cached in `browser.storage.local` under `githubContrib`.
-- An alarm refreshes every 6 hours; the card’s **Refresh** button forces a refetch. Concurrent tab opens share one in-flight request.
+- Full multi-year daily contribution history comes from `https://github-contributions-api.jogruber.de/v4/{user}` (all years, no auth, zero GitHub REST quota).
+- Public repos (`/users/{user}/repos?sort=pushed&per_page=100&type=owner`), public events (`/users/{user}/events/public?per_page=30`), and weekly-cached profiles (`/users/{user}`, refreshed every 7 days) come from `https://api.github.com`.
+- Results are stored compactly in `browser.storage.local` under `githubContrib` (`schemaVersion: 2`), with `X-RateLimit-*` tracking so rate-limit resets are surfaced honestly while keeping cached repo data and live contribution charts working.
+- An alarm refreshes every 6 hours; the card’s **Refresh** button forces a full refetch, and each expanded person drawer has a single-user **Refresh** button. Concurrent tab opens share one in-flight request, and `storage.onChanged` updates open tabs progressively.
 
 If Caddy is down, the watch list is empty this cycle and nothing is fetched.
 
@@ -137,7 +138,7 @@ Permanently blocks Facebook Reels on consumer Facebook web hosts (`facebook.com`
 
 ### Permissions (Custom New Tab)
 
-`storage`, `tabs`, `alarms`, `webRequest`, `webRequestBlocking`, `http://home.localhost/*`, `https://github-contributions-api.jogruber.de/*`, `*://*.facebook.com/*`. Data-collection permission in the manifest is `["none"]`.
+`storage`, `tabs`, `alarms`, `webRequest`, `webRequestBlocking`, `http://home.localhost/*`, `https://github-contributions-api.jogruber.de/*`, `https://api.github.com/*`, `*://*.facebook.com/*`. Data-collection permission in the manifest is `["none"]`.
 
 ---
 
@@ -192,7 +193,10 @@ On Linux there is no `pwsh`: `python3 tools/package.py --stage DIR` copies exact
 ```
 meh-tabs/
 ├── manifest.json             Custom New Tab
-├── newtab.html / newtab.js   Page + ConfigManager, clock, GitHub card, tab buttons
+├── newtab.html / newtab.js   Page + ConfigManager, clock, local services, tab buttons
+├── gpu-usage.js              RTX 3090 GPU usage timeline card
+├── github-common.js          Shared GitHub metrics, windowing, repo/event summarization
+├── github-activity.js        GitHub Activity card (Overview, Charts, Repos, drawers)
 ├── todo.js                   Todos (localStorage + SortableJS)
 ├── background.js             Tab sort (incl. pinned), GitHub fetch, FB Reels URL blocker
 ├── fb-reels-common.js        Shared Facebook Reels URL and label matchers
@@ -207,6 +211,7 @@ meh-tabs/
 ├── dist/                     Signed XPIs
 ├── build-and-sign.ps1
 ├── tools/                    Packaging
+├── tests/github/             Unit + AMO hygiene tests for GitHub Activity
 ├── tests/sort-tabs/          Headless Firefox test of Sort
 ├── tests/fb-reels/           Unit + headless Firefox tests for Facebook Reels blocker
 ├── docs/page-date-overlay.md
@@ -230,7 +235,7 @@ It runs the real extension plus a test script in a throwaway headless Firefox, l
 
 ## Privacy
 
-- **Custom New Tab:** links stay on loopback (`home.localhost`). Todos stay in `localStorage`. The only third-party call is the public GitHub contributions API for watched usernames. No analytics.
+- **Custom New Tab:** links stay on loopback (`home.localhost`). Todos stay in `localStorage`. The only third-party calls are the public GitHub contributions API (`github-contributions-api.jogruber.de`) and public GitHub REST API (`api.github.com`) for watched usernames. No analytics.
 - **Page Date Overlay:** page text never leaves the machine. Optional Wayback lookup sends the URL to `archive.org`. Optional HEAD is to the same origin you already opened.
 - Safe to fork this repo; keep `newtab-config.json` in the private `mybrowser` tree.
 
